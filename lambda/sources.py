@@ -97,8 +97,7 @@ def home_assistant(source, secret):
         with urllib.request.urlopen(req, timeout=TIMEOUT) as answer:
             state = json.loads(answer.read() or b"{}")
     except urllib.error.HTTPError as exc:
-        exc.close()
-        raise SourceError({401: "token refused", 404: "no such entity"}.get(exc.code, f"answered {exc.code}")) from None
+        raise SourceError(refusal(exc)) from None
     except (urllib.error.URLError, TimeoutError, OSError):
         raise SourceError("not reachable") from None
     except ValueError:
@@ -109,6 +108,26 @@ def home_assistant(source, secret):
     unit = unit_of(source.get("unit"), (state.get("attributes") or {}).get("unit_of_measurement"))
     at = str(state.get("last_reported") or state.get("last_updated") or state.get("last_changed") or "")
     return {"km": km(value, unit), "at": at[:19] + "Z" if at else "", "cached": False}
+
+
+def refusal(exc):
+    """What an HTTP error of Home Assistant means. A 403 is not about the
+    token: Home Assistant answers it to an address it banned after failed
+    sign-ins (ip_ban, ip_bans.yaml), and a Cloudflare in front of it to a
+    request its rules stop, with a page of its own."""
+    try:
+        body = exc.read(4000).decode("utf-8", "replace").lower()
+    except Exception:
+        body = ""
+    finally:
+        exc.close()
+    if exc.code == 401:
+        return "token refused"
+    if exc.code == 404:
+        return "no such entity"
+    if exc.code == 403:
+        return "blocked by Cloudflare" if "cloudflare" in body else "address banned"
+    return f"answered {exc.code}"
 
 
 # MQTT --------------------------------------------------------------------------------

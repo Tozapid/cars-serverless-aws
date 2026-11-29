@@ -1866,6 +1866,8 @@
     async function readFromCar() {
       fromCar.disabled = true;
       fromCar.classList.add("busy");
+      odometerNote.className = "muted small";
+      odometerNote.setAttribute("role", "status");
       odometerNote.textContent = t("odometer.reading", { service });
       try {
         const reading = await api(`/cars/${carId}/odometer`);
@@ -1874,8 +1876,10 @@
         changed();
         odometerNote.textContent = reading.cached ? readingText(reading) : "";
       } catch (failure) {
-        odometerNote.textContent = "";
-        toast(failure.message);
+        // The reason stays under the field until the next try.
+        odometerNote.className = "error small";
+        odometerNote.setAttribute("role", "alert");
+        odometerNote.textContent = failure.message;
       } finally {
         fromCar.disabled = false;
         fromCar.classList.remove("busy");

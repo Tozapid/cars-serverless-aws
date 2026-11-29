@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.6.1
+
+### Fixed
+
+- The odometer from a service: a failure shows under the odometer field of the event, and stays there until the next try, instead of a toast that went by.
+
 ## v0.6.0
 
 ### Added
