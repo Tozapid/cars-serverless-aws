@@ -779,6 +779,8 @@ ul.plain { list-style: none; margin: 0; padding: 0; overflow-wrap: anywhere; }
 .source-field { display: grid; gap: 12px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
 .source-field h3 { margin: 0; font-size: 16px; }
 .source-field p { margin: 0; }
+.source-field .fields { display: grid; gap: 12px; }
+.source-field label { display: grid; gap: 6px; }
 .odometer-row { position: relative; }
 .odometer-row input { width: 100%; padding-right: 40px; }
 .dialog .cloud-button, .cloud-button { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: grid; place-items: center;

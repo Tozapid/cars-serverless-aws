@@ -31,7 +31,7 @@ The demo is English and made up: a Tesla Model 3, charged at home, at work and o
 - **Short forms** of each kind of event under links of their own, for a phone: the link icon in the title of a new event's form; each at an address of its own, `/add/<kind>/<car>/`, with a manifest of its own (`cloudfront/manifest.js`), so that added to the home screen it opens itself, and a button that says how; **drafts** of every form, kept with the car in the table (`PUT /api/cars/<car>/drafts/<key>`) once a field is changed by hand, so that another browser or a user with write access finds them; offline, the browser keeps them until the API takes them.
 - **Import and export** from two menus next to "Add a car": import of a backup of the Android app Car Expenses or of a JSON file, as new cars or into a chosen one; export of a car to a JSON file with its receipts and photos, which imports again, also into another account, or of its events to CSV.
 - **Without a network**: the page installs on a phone (PWA), opens with the data last loaded, and keeps new events with their files in a queue of the browser until the network is back.
-- **Odometer from the car**: a car's settings name where its odometer comes from — an entity of Home Assistant or a topic of an MQTT broker — and the odometer of a new event fills itself on a press of the cloud in its field. Nothing is polled.
+- **Odometer from a service**: a car's settings name an external service that knows its odometer — an entity of Home Assistant or a topic of an MQTT broker — and the odometer of a new event fills itself on a press of the cloud in its field. Nothing is polled.
 - **API keys** for programs, read or read and write, and **share links** that open the cars, or one car, read only without a sign-in, for a time or for good; each tells where and when it was made and last used.
 - **Access to a car** for another user, from Settings → Access, at one of three levels: a **reader** views the car; a **writer** also adds and changes its events, reminders, drafts and files; an **owner** also changes the car's settings and the source of its odometer (Home Assistant, MQTT). The car's photo, imports, deletion and who may open it stay with its owner. The cars shared with a user show on their Cars tab. The tab is one list of people: an account, and its access as chips such as "Model 3 · owner", added from one field that offers every car with every level and taken away with ×.
 - **Administrators** see everyone on that list and manage the accounts there: a new address is invited with its access to the administrator's cars at once, and may be kept from adding cars of its own, so that it sees only the cars shared with it. Administrators may look at the cars of the users, read only.
@@ -180,12 +180,12 @@ terraform init \
 terraform apply
 ```
 
-### Odometer from the car
+### Odometer from a service
 
-The source of a car's odometer is set under its settings and saved at once, apart from the car's fields; the cloud inside the odometer field of an event asks it (`GET /api/cars/<car>/odometer`), for the owner and the users who may write the car's events. One press is one reading: nothing runs on a schedule. A source (`lambda/sources.py`) is one of:
+The external service of a car's odometer is set under its settings and saved at once, apart from the car's fields; the cloud inside the odometer field of an event asks it (`GET /api/cars/<car>/odometer`), for the owner and the users who may write the car's events. One press is one reading: nothing runs on a schedule. A source (`lambda/sources.py`) is one of:
 
 - **Home Assistant**: the address of a Home Assistant reachable from the Internet, a long-lived access token and the entity with the odometer; the state is read through `GET /api/states/<entity>`, its unit from `unit_of_measurement` unless the settings name one (kilometres or miles).
-- **MQTT**: a broker reachable from the Internet (`mqtt://host[:1883]` or `mqtts://host[:8883]`, a user and password if it wants them) and a topic with a retained message: a number, or JSON with the number under a key (`a.b` for nested objects). The function connects (MQTT 3.1.1), subscribes, takes the retained message the broker sends at once and disconnects; a topic without one gives nothing. TeslaMate, for one, publishes `teslamate/cars/<id>/odometer`.
+- **MQTT**: a broker reachable from the Internet (`mqtt://host[:1883]` or `mqtts://host[:8883]`, a user and password if it wants them) and a topic with a retained message: a number, or JSON with the number under a key (`a.b` for nested objects). The function connects (MQTT 3.1.1; with `mqtts` over TLS 1.2 or newer, the broker's certificate checked against the public authorities, so a self-signed one is refused), trying each address of the broker in turn, subscribes, takes the retained message the broker sends at once and disconnects; a topic without one gives nothing. TeslaMate, for one, publishes `teslamate/cars/<id>/odometer`.
 
 The token or password of a source stays in the table (`SOURCE#<car>`) and never goes back to the page; the source itself is the car's field `source`.
 
@@ -204,7 +204,7 @@ The page uses the same API as a program does; with a key, the paths start with `
 | `GET /api/cars/<car>/drafts`, `PUT`, `DELETE /api/cars/<car>/drafts/<key>` | The drafts of the event forms of a car (`new-<kind>` or the id of an event), gone after 90 days |
 | `POST /api/files` | Where the browser uploads a file to (a presigned POST); `POST /api/cars/<car>/files` into the folder of the owner of a car shared for writing |
 | `GET`, `POST`, `DELETE /api/grants`, `GET /api/shared` | The access given to other users (`{car, email, role}`, role `read` or `write`); the cars shared with the user |
-| `GET /api/cars/<car>/odometer` | The odometer from the car's source: `{km, at, cached, source}` |
+| `GET /api/cars/<car>/odometer` | The odometer from the car's external service: `{km, at, cached, source}` |
 | `GET`, `PUT`, `DELETE /api/cars/<car>/source` | The source of the odometer (`{kind: "ha", url, entity, token, unit}` or `{kind: "mqtt", url, topic, username, password, json_key, unit}`), owner only; the token and password are never sent back |
 
 ```bash
@@ -259,7 +259,7 @@ The tests use no network: DynamoDB, S3, SES, SSM and Cognito are faked (`lambda/
 | --- | --- |
 | `lambda.tf`, `iam.tf`, `lambda/app.py` | The function of the API, the imports and the reminders, its permissions and code |
 | `lambda/access.py` | API keys and share links |
-| `lambda/sources.py` | The odometer from the car: Home Assistant and MQTT |
+| `lambda/sources.py` | The odometer from an external service: Home Assistant and MQTT |
 | `lambda/carexpenses.py` | The import of Car Expenses backups |
 | `lambda/reminders.py`, `lambda/mail.py` | When a reminder is due, and its mails |
 | `lambda/files.py`, `lambda/common.py` | Uploads and signed cookies; the table, the AWS clients |

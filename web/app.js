@@ -1866,7 +1866,7 @@
     async function readFromCar() {
       fromCar.disabled = true;
       fromCar.classList.add("busy");
-      odometerNote.textContent = t("odometer.reading");
+      odometerNote.textContent = t("odometer.reading", { service });
       try {
         const reading = await api(`/cars/${carId}/odometer`);
         odometer.value = String(reading.km);

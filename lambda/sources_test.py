@@ -2,6 +2,7 @@ import io
 import ipaddress
 import json
 import socket
+import ssl
 import struct
 import threading
 import unittest
@@ -150,7 +151,7 @@ class SourcesTest(Base):
 
     def read(self, car):
         # The broker of the test listens on 127.0.0.1, which a source may not name.
-        with mock.patch("sources.public_address", lambda host, port: "127.0.0.1"):
+        with mock.patch("sources.public_addresses", lambda host, port: ["127.0.0.1"]):
             return self.call("GET", f"/api/cars/{car['id']}/odometer")
 
     def test_mqtt(self):
@@ -161,6 +162,29 @@ class SourcesTest(Base):
         self.assertEqual((status, reading["km"], reading["source"]), (200, 12346, "mqtt"))
         self.assertEqual(broker.login, ("car", "pass"))
         self.assertTrue(broker.disconnected)
+
+    def test_mqtt_tries_every_address(self):
+        car, broker = self.mqtt_car({"cars/model-y/odometer": b"100"})
+        # The first address takes no connection: nothing listens there.
+        with mock.patch("sources.public_addresses", lambda host, port: ["127.0.0.2", "127.0.0.1"]), mock.patch("sources.TIMEOUT", 1):
+            status, reading = self.call("GET", f"/api/cars/{car['id']}/odometer")
+        broker.join(5)
+        self.assertEqual((status, reading.get("km")), (200, 100))
+
+    def test_mqtt_untrusted_certificate(self):
+        car, broker = self.mqtt_car({}, url="mqtts://broker.example.com:8883")
+
+        class Refusing:
+            def wrap_socket(self, sock, server_hostname=None):
+                raise ssl.SSLCertVerificationError("certificate verify failed")
+
+        with mock.patch("sources.tls_context", Refusing), mock.patch("sources.connect_any", lambda addresses, port: socket.socket()):
+            status, error = self.call("GET", f"/api/cars/{car['id']}/odometer")
+        self.assertEqual((status, error["detail"]), (502, "certificate not trusted"))
+
+    def test_mqtt_tls_is_1_2_at_least(self):
+        context = sources.tls_context()
+        self.assertEqual((context.minimum_version, context.verify_mode, context.check_hostname), (ssl.TLSVersion.TLSv1_2, ssl.CERT_REQUIRED, True))
 
     def test_mqtt_json_in_miles(self):
         car, broker = self.mqtt_car({"cars/model-y/odometer": json.dumps({"vehicle": {"odometer": 12345.6}}).encode()},

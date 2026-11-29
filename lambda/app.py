@@ -128,8 +128,8 @@ ERRORS = {
     "user_not_found": "No such user",
     "not_yourself": "You cannot do this to your own account",
     "no_own_cars": "You may not add cars of your own",
-    "no_source": "The car has no source of its odometer",
-    "source_failed": "The odometer could not be read",
+    "no_source": "No service of the odometer is set for this car",
+    "source_failed": "The service did not give the odometer",
 }
 
 

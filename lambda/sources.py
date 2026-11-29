@@ -37,17 +37,20 @@ class SourceError(Exception):
 
 # Addresses ---------------------------------------------------------------------------
 
-def public_address(host, port):
-    """The first public address of host, or SourceError."""
+def public_addresses(host, port):
+    """The addresses of host, all of them public, or SourceError."""
     try:
         found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except socket.gaierror:
         raise SourceError("host not found") from None
+    addresses = []
     for family, _, _, _, address in found:
         ip = ipaddress.ip_address(address[0])
         if not ip.is_global:
             raise SourceError("address not public")
-    return found[0][4][0]
+        if address[0] not in addresses:
+            addresses.append(address[0])
+    return addresses
 
 
 def check_url(url, schemes):
@@ -87,7 +90,7 @@ def unit_of(setting, reported):
 def home_assistant(source, secret):
     """{"km", "at", "cached"} from the state of an entity."""
     parts = check_url(source["url"], ("https", "http"))
-    public_address(parts.hostname, parts.port or (443 if parts.scheme == "https" else 80))
+    public_addresses(parts.hostname, parts.port or (443 if parts.scheme == "https" else 80))
     url = source["url"].rstrip("/") + "/api/states/" + urllib.parse.quote(source["entity"])
     req = urllib.request.Request(url, headers={"Authorization": "Bearer " + secret.get("token", ""), "Accept": "application/json"})
     try:
@@ -114,8 +117,8 @@ def mqtt(source, secret):
     """{"km", "at", "cached"} from the retained message of a topic."""
     parts = check_url(source["url"], ("mqtt", "mqtts"))
     port = parts.port or (8883 if parts.scheme == "mqtts" else 1883)
-    address = public_address(parts.hostname, port)
-    payload = retained(parts.hostname, address, port, parts.scheme == "mqtts", source["topic"],
+    addresses = public_addresses(parts.hostname, port)
+    payload = retained(parts.hostname, addresses, port, parts.scheme == "mqtts", source["topic"],
                        source.get("username", ""), secret.get("password", ""))
     text = payload.decode("utf-8", "replace").strip()
     key = source.get("json_key", "")
@@ -171,7 +174,26 @@ def read_exactly(conn, count):
     return data
 
 
-def retained(host, address, port, tls, topic, username, password):
+def tls_context():
+    """The certificate of the broker is checked, and TLS 1.2 is the oldest
+    taken."""
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
+
+
+def connect_any(addresses, port):
+    """A connection to the first address that takes one (a broker may not
+    listen on all, IPv6 for one)."""
+    for address in addresses:
+        try:
+            return socket.create_connection((address, port), timeout=TIMEOUT)
+        except OSError:
+            continue
+    raise SourceError("not reachable")
+
+
+def retained(host, addresses, port, tls, topic, username, password):
     flags = 0x02 | (0x80 if username else 0) | (0x40 if username and password else 0)
     client = "cars-" + str(int(time.time() * 1000))[-10:]
     connect = text_field("MQTT") + bytes([4, flags]) + struct.pack("!H", 30) + text_field(client)
@@ -179,13 +201,11 @@ def retained(host, address, port, tls, topic, username, password):
         connect += text_field(username)
         if password:
             connect += text_field(password)
-    try:
-        raw = socket.create_connection((address, port), timeout=TIMEOUT)
-    except OSError:
-        raise SourceError("not reachable") from None
-    conn = ssl.create_default_context().wrap_socket(raw, server_hostname=host) if tls else raw
+    conn = connect_any(addresses, port)
     deadline = time.time() + TIMEOUT
     try:
+        if tls:
+            conn = tls_context().wrap_socket(conn, server_hostname=host)
         conn.sendall(packet(0x10, connect))
         head, body = read_packet(conn)
         if head >> 4 != 2 or len(body) < 2:
@@ -208,6 +228,8 @@ def retained(host, address, port, tls, topic, username, password):
         raise SourceError("no retained message")
     except (socket.timeout, TimeoutError):
         raise SourceError("no retained message") from None
+    except ssl.SSLCertVerificationError:
+        raise SourceError("certificate not trusted") from None
     except ssl.SSLError:
         raise SourceError("TLS failed") from None
     except OSError:
