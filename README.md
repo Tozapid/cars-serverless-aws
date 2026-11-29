@@ -105,7 +105,7 @@ The root of this repository is the module. It makes no providers: the caller pas
 
 ```hcl
 module "cars" {
-  source = "git::https://github.com/Tozapid/cars-serverless-aws.git?ref=v0.6.0"
+  source = "git::https://github.com/Tozapid/cars-serverless-aws.git?ref=v0.6.1"
 
   providers = {
     aws        = aws

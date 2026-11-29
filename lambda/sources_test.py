@@ -35,6 +35,8 @@ class FakeHomeAssistant:
 
     def __call__(self, req, timeout=None):
         self.calls.append((req.full_url, req.get_header("Authorization")))
+        if getattr(self, "forbidden", None) is not None:
+            raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, io.BytesIO(self.forbidden))
         if req.get_header("Authorization") != "Bearer ha-token":
             raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, io.BytesIO(b"{}"))
         if not req.full_url.endswith("/api/states/sensor.model_y_odometer"):
@@ -120,6 +122,16 @@ class SourcesTest(Base):
         self.assertEqual((status, error["code"], error["detail"]), (502, "source_failed", "no value"))
         self.call("PUT", f"/api/cars/{car['id']}/source", {**body, "token": "wrong"})
         self.assertEqual(self.call("GET", f"/api/cars/{car['id']}/odometer")[1]["detail"], "token refused")
+
+    def test_home_assistant_forbidden(self):
+        car = self.car()
+        self.call("PUT", f"/api/cars/{car['id']}/source", {"kind": "ha", "url": "https://ha.example.com", "entity": "sensor.model_y_odometer", "token": "ha-token"})
+        # Home Assistant's own ban (ip_bans.yaml), or a Cloudflare in front of it.
+        for body, detail in ((b"403: Forbidden", "address banned"),
+                             (b"<!DOCTYPE html><title>Attention Required! | Cloudflare</title>", "blocked by Cloudflare")):
+            self.ha.forbidden = body
+            status, error = self.call("GET", f"/api/cars/{car['id']}/odometer")
+            self.assertEqual((status, error["detail"]), (502, detail))
 
     def test_home_assistant_fields(self):
         car = self.car()
