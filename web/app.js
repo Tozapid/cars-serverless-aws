@@ -1210,6 +1210,22 @@
     }, t("add." + kind + "." + (kind === "refuel" ? unit() : "any")))));
   }
 
+  // A cloud with an arrow down: a value taken from a service.
+  function cloudIcon() {
+    const ns = "http://www.w3.org/2000/svg";
+    const icon = document.createElementNS(ns, "svg");
+    icon.setAttribute("viewBox", "0 0 24 24");
+    icon.setAttribute("width", "18");
+    icon.setAttribute("height", "18");
+    icon.setAttribute("aria-hidden", "true");
+    ["M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5a4 4 0 0 1-.5 7.97", "M12 12v8", "M9 17l3 3 3-3"].forEach((d) => {
+      const path = document.createElementNS(ns, "path");
+      path.setAttribute("d", d);
+      icon.append(path);
+    });
+    return icon;
+  }
+
   function linkIcon() {
     const ns = "http://www.w3.org/2000/svg";
     const icon = document.createElementNS(ns, "svg");
@@ -1838,14 +1854,18 @@
       placeholder: highest != null ? t("event.odometerLast", { value: number(highest) }) : "",
     });
     const odometerNote = el("span", { class: "muted small", role: "status" });
+    // A small cloud inside the field: the odometer comes in from the service.
+    const service = state.car.source ? t("source.kind." + state.car.source.kind) : "";
     const fromCar = state.car.source && !readOnly() ? el("button", {
       type: "button",
-      class: "ghost",
-      title: t("odometer.fromCarHint"),
+      class: "cloud-button",
+      title: t("odometer.fromService", { service }),
+      "aria-label": t("odometer.fromService", { service }),
       onclick: () => readFromCar(),
-    }, t("odometer.fromCar")) : null;
+    }, cloudIcon()) : null;
     async function readFromCar() {
       fromCar.disabled = true;
+      fromCar.classList.add("busy");
       odometerNote.textContent = t("odometer.reading");
       try {
         const reading = await api(`/cars/${carId}/odometer`);
@@ -1858,6 +1878,7 @@
         toast(failure.message);
       } finally {
         fromCar.disabled = false;
+        fromCar.classList.remove("busy");
       }
     }
     // Quantity, price and total: a change of one counts the field filled

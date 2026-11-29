@@ -779,9 +779,16 @@ ul.plain { list-style: none; margin: 0; padding: 0; overflow-wrap: anywhere; }
 .source-field { display: grid; gap: 12px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
 .source-field h3 { margin: 0; font-size: 16px; }
 .source-field p { margin: 0; }
-.odometer-row { display: flex; gap: 8px; align-items: center; }
-.odometer-row input { flex: 1; min-width: 0; }
-.odometer-row button { white-space: nowrap; }
+.odometer-row { position: relative; }
+.odometer-row input { width: 100%; padding-right: 40px; }
+.dialog .cloud-button, .cloud-button { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: grid; place-items: center;
+  width: 32px; height: 32px; min-height: 0; padding: 0; margin: 0; border: 0; border-radius: 8px; background: transparent; color: var(--accent); cursor: pointer; }
+.cloud-button:hover { background: var(--accent-soft); }
+.cloud-button:disabled { cursor: progress; }
+.cloud-button svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.cloud-button.busy svg { animation: cloud-pulse 1s ease-in-out infinite; }
+@keyframes cloud-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .cloud-button.busy svg { animation: none; opacity: 0.5; } }
 .files-field { display: grid; gap: 8px; justify-items: start; }
 .files-field .label { font-size: 13px; font-weight: 500; color: var(--muted); }
 .files { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
