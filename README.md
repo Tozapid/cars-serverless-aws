@@ -31,11 +31,12 @@ The demo is English and made up: a Tesla Model 3, charged at home, at work and o
 - **Short forms** of each kind of event under links of their own, for a phone: the link icon in the title of a new event's form; each at an address of its own, `/add/<kind>/<car>/`, with a manifest of its own (`cloudfront/manifest.js`), so that added to the home screen it opens itself, and a button that says how; **drafts** of every form, kept with the car in the table (`PUT /api/cars/<car>/drafts/<key>`) once a field is changed by hand, so that another browser or a user with write access finds them; offline, the browser keeps them until the API takes them.
 - **Import and export** from two menus next to "Add a car": import of a backup of the Android app Car Expenses or of a JSON file, as new cars or into a chosen one; export of a car to a JSON file with its receipts and photos, which imports again, also into another account, or of its events to CSV.
 - **Without a network**: the page installs on a phone (PWA), opens with the data last loaded, and keeps new events with their files in a queue of the browser until the network is back.
+- **Odometer from the car**: a car's settings name where its odometer comes from — an entity of Home Assistant or a topic of an MQTT broker — and the odometer of a new event fills itself on a press of "From the car". Nothing is polled.
 - **API keys** for programs, read or read and write, and **share links** that open the cars, or one car, read only without a sign-in, for a time or for good; each tells where and when it was made and last used.
 - **Access to a car** for another user, from Settings → Access: read only, or read and write its events, reminders, drafts and files; the car itself, its import and its deletion stay with the owner. The cars shared with a user show on their Cars tab.
 - **Administrators** invite and manage the users, and may look at their cars, read only.
 - **Version**: Settings → Version shows the version of the site and the releases of this repository that came after it.
-- **Account**: two-factor authentication with an authenticator app (TOTP), password change; the page and the mails in English, Russian, French and Italian.
+- **Account**: password change and two-factor authentication with an authenticator app (TOTP), on one tab of Settings; the page and the mails in English, Russian, French and Italian.
 
 ## How it works
 
@@ -104,7 +105,7 @@ The root of this repository is the module. It makes no providers: the caller pas
 
 ```hcl
 module "cars" {
-  source = "git::https://github.com/Tozapid/cars-serverless-aws.git?ref=v0.5.0"
+  source = "git::https://github.com/Tozapid/cars-serverless-aws.git?ref=v0.6.0"
 
   providers = {
     aws        = aws
@@ -179,6 +180,15 @@ terraform init \
 terraform apply
 ```
 
+### Odometer from the car
+
+The source of a car's odometer is set under its settings and saved at once, apart from the car's fields; the button "From the car" beside the odometer of an event asks it (`GET /api/cars/<car>/odometer`), for the owner and the users who may write the car's events. One press is one reading: nothing runs on a schedule. A source (`lambda/sources.py`) is one of:
+
+- **Home Assistant**: the address of a Home Assistant reachable from the Internet, a long-lived access token and the entity with the odometer; the state is read through `GET /api/states/<entity>`, its unit from `unit_of_measurement` unless the settings name one (kilometres or miles).
+- **MQTT**: a broker reachable from the Internet (`mqtt://host[:1883]` or `mqtts://host[:8883]`, a user and password if it wants them) and a topic with a retained message: a number, or JSON with the number under a key (`a.b` for nested objects). The function connects (MQTT 3.1.1), subscribes, takes the retained message the broker sends at once and disconnects; a topic without one gives nothing. TeslaMate, for one, publishes `teslamate/cars/<id>/odometer`.
+
+The token or password of a source stays in the table (`SOURCE#<car>`) and never goes back to the page; the source itself is the car's field `source`.
+
 ## API
 
 The page uses the same API as a program does; with a key, the paths start with `/api/v1` instead of `/api`, and reach the cars only.
@@ -194,6 +204,8 @@ The page uses the same API as a program does; with a key, the paths start with `
 | `GET /api/cars/<car>/drafts`, `PUT`, `DELETE /api/cars/<car>/drafts/<key>` | The drafts of the event forms of a car (`new-<kind>` or the id of an event), gone after 90 days |
 | `POST /api/files` | Where the browser uploads a file to (a presigned POST); `POST /api/cars/<car>/files` into the folder of the owner of a car shared for writing |
 | `GET`, `POST`, `DELETE /api/grants`, `GET /api/shared` | The access given to other users (`{car, email, role}`, role `read` or `write`); the cars shared with the user |
+| `GET /api/cars/<car>/odometer` | The odometer from the car's source: `{km, at, cached, source}` |
+| `GET`, `PUT`, `DELETE /api/cars/<car>/source` | The source of the odometer (`{kind: "ha", url, entity, token, unit}` or `{kind: "mqtt", url, topic, username, password, json_key, unit}`), owner only; the token and password are never sent back |
 
 ```bash
 curl -H "Authorization: Bearer cars_…" https://<site>/api/v1/cars
@@ -218,6 +230,8 @@ The bucket is yours, in the same account: its policy has to let `delivery.logs.a
 - The page bucket is private, read only by the distribution; responses of `/api/*` are never cached.
 - The page builds its DOM itself, and its content security policy allows scripts only from itself, two pinned jsDelivr packages and the pinned Leaflet of cdnjs, with subresource integrity; the map tiles come from OpenStreetMap, which gets the origin of the site as the referrer and nothing more.
 - The Lambda may send mail only from `sender_address`.
+- The odometer and the source of a car are for signed-in users only: neither an API key nor a share link reaches them, a user with read access does not, and only the owner sets or reads the source.
+- A source has to resolve to a public address: the function refuses private, loopback and link-local ones, so that a setting cannot point it at AWS or at itself.
 
 ## Tests
 
@@ -245,6 +259,7 @@ The tests use no network: DynamoDB, S3, SES, SSM and Cognito are faked (`lambda/
 | --- | --- |
 | `lambda.tf`, `iam.tf`, `lambda/app.py` | The function of the API, the imports and the reminders, its permissions and code |
 | `lambda/access.py` | API keys and share links |
+| `lambda/sources.py` | The odometer from the car: Home Assistant and MQTT |
 | `lambda/carexpenses.py` | The import of Car Expenses backups |
 | `lambda/reminders.py`, `lambda/mail.py` | When a reminder is due, and its mails |
 | `lambda/files.py`, `lambda/common.py` | Uploads and signed cookies; the table, the AWS clients |

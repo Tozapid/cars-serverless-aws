@@ -23,7 +23,13 @@ sk = DRAFT#<car>#<key>        the draft of an event form not saved yet,
                               change the car; expires after DRAFT_DAYS;
 sk = GRANT#<car>#<email>      access to a car given to another user, and
 sk = SHARED#<owner>#<car>     its pointer in their partition (grants.py);
-sk = PREFS                    which mails the user wants.
+sk = SOURCE#<car>             the token or password of the source of the
+                              car's odometer (the source itself is the
+                              car's field "source");
+sk = PREFS                    which mails the user wants;
+sk = ACCOUNT                  what an administrator allows the user: own_cars,
+                              whether they may add cars of their own (yes
+                              when it is not there).
 
 The page reads all events of a car and counts the statistics itself; the
 reminders come with their state (reminders.status).
@@ -33,7 +39,9 @@ API: /me, /me/prefs; /cars, /cars/<car>; /cars/<car>/events[/<id>];
 /cars/<car>/files (a file of a car shared with the user); /grants (the
 access the user gives to their cars), /shared (the cars of others they may
 open, with ?owner=<email>);
-/files (a presigned POST for a file of an event, files.py); /version.
+/files (a presigned POST for a file of an event, files.py); /version;
+/cars/<car>/odometer, the odometer from the car's source, which
+/cars/<car>/source sets (Home Assistant or MQTT, sources.py).
 Administrators, the members of the Cognito group ADMIN_GROUP, also manage
 the accounts at /admin/users.
 """
@@ -58,6 +66,7 @@ import carexpenses
 import grants
 import mail
 import reminders
+import sources
 
 FUELS = ("petrol", "diesel", "lpg", "cng", "electric")
 # The mark of a car exported by the page (exportCar), the same on every site
@@ -69,6 +78,8 @@ UNITS = ("kWh", "L")
 # and digits, short for its addresses, or 16 hex digits when it was made
 # before.
 ID_RE = re.compile(r"^(?:[0-9a-f]{16}|[0-9a-z]{6})$")
+# An entity of Home Assistant: sensor.model_y_odometer.
+ENTITY_RE = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
 CAR_ID_LENGTH = 6
 CAR_ID_ALPHABET = string.ascii_lowercase + string.digits
 DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$")
@@ -116,6 +127,9 @@ ERRORS = {
     "user_exists": "This user already exists",
     "user_not_found": "No such user",
     "not_yourself": "You cannot do this to your own account",
+    "no_own_cars": "You may not add cars of your own",
+    "no_source": "The car has no source of its odometer",
+    "source_failed": "The odometer could not be read",
 }
 
 
@@ -186,6 +200,7 @@ def api(event):
 ROUTE_WORDS = {word: word for word in (
     "api", "v1", "share", "me", "prefs", "version", "keys", "shares", "files", "admin", "users", "owners",
     "cars", "events", "reminders", "import", "json", "carexpenses", "drafts", "grants", "shared",
+    "odometer", "source",
 )}
 
 
@@ -233,6 +248,10 @@ def keyed(method, parts, event):
         raise ApiError(404, "not_found")
     if method != "GET" and scope != "write":
         raise ApiError(403, "key_read_only")
+    # The odometer of a car is asked by a signed-in user only: its source
+    # holds the owner's token or password.
+    if parts[2:3] in (["odometer"], ["source"]):
+        raise ApiError(404, "not_found")
     return owner, route(method, parts, event, owner)
 
 
@@ -256,6 +275,8 @@ def shared(method, parts, event):
             return owner, response(200, {"items": [public(item) for item in cars(owner) if item["id"] == share["car"]]})
         if len(rest) < 2 or rest[1] != share["car"]:
             raise ApiError(404, "car_not_found")
+    if rest[2:3] in (["odometer"], ["source"]):
+        raise ApiError(404, "not_found")
     return owner, route(method, rest, event, owner)
 
 
@@ -263,7 +284,8 @@ def route(method, parts, event, owner, guest=None):
     if parts == ["me"] and method == "GET":
         lead_days, lead_km = reminders.lead()
         return response(200, {"email": owner, "admin": is_admin(event), "demo": demo(), "prefs": mail.prefs(owner), "mail": bool(os.environ.get("SENDER")),
-                              "file_max_bytes": files.max_bytes(), "lead_days": lead_days, "lead_km": lead_km})
+                              "file_max_bytes": files.max_bytes(), "lead_days": lead_days, "lead_km": lead_km,
+                              "own_cars": may_own_cars(owner)})
     if parts == ["me", "prefs"] and method == "PUT":
         return response(200, save_prefs(owner, body_json(event)))
     if parts == ["version"] and method == "GET":
@@ -352,6 +374,8 @@ def car_route(method, rest, event, owner, car, guest=None):
         if method == "DELETE":
             common.table().delete_item(Key={"pk": current["pk"], "sk": current["sk"]})
             return response(200, {"deleted": current["id"]})
+    if rest in (["odometer"], ["source"]):
+        return odometer_route(method, rest, event, owner, car, guest)
     if rest == ["import", "json"] and method == "POST":
         return response(200, import_json(owner, car, body_json(event, limit=5_000_000)))
     if rest == ["import", "carexpenses"] and method == "POST":
@@ -361,6 +385,95 @@ def car_route(method, rest, event, owner, car, guest=None):
         current = get_item(owner, f"EVENT#{car['id']}#", rest[1], "event_not_found")
         return response(200, add_files(owner, current, body_json(event)))
     raise ApiError(404, "not_found")
+
+
+# The odometer from the car ------------------------------------------------------
+#
+# A car may have a source of its odometer (its field "source", without the
+# secrets): an entity of Home Assistant or a topic of an MQTT broker
+# (sources.py). The token or password of the source is in its own item,
+# sk = SOURCE#<car>, and never goes to the page. Whoever may add events to the
+# car reads it; the owner sets it.
+
+SOURCE_KINDS = ("ha", "mqtt")
+
+
+def odometer_route(method, rest, event, owner, car, guest):
+    role = role_of(guest, car["id"])
+    if rest == ["odometer"] and method == "GET":
+        if role not in ("owner", "write"):
+            raise ApiError(403, "read_only")
+        return response(200, read_odometer(owner, car))
+    if rest != ["source"]:
+        raise ApiError(404, "not_found")
+    if role != "owner":
+        raise ApiError(403, "read_only")
+    if method == "GET":
+        return response(200, {"source": car.get("source")})
+    if method == "PUT":
+        return response(200, save_source(owner, car, body_json(event)))
+    if method == "DELETE":
+        return response(200, set_source(owner, car, None, None))
+    raise ApiError(404, "not_found")
+
+
+def read_odometer(owner, car):
+    source = car.get("source") or {}
+    kind = source.get("kind")
+    if kind not in SOURCE_KINDS:
+        raise ApiError(409, "no_source")
+    secret = common.get(pk(owner), "SOURCE#" + car["id"]) or {}
+    try:
+        reading = (sources.home_assistant if kind == "ha" else sources.mqtt)(source, secret)
+    except sources.SourceError as exc:
+        raise ApiError(502, "source_failed", str(exc)) from None
+    return {**reading, "source": kind}
+
+
+def save_source(owner, car, payload):
+    kind = payload.get("kind")
+    if kind not in SOURCE_KINDS:
+        raise ApiError(400, "bad_field", "kind")
+    stored = common.get(pk(owner), "SOURCE#" + car["id"]) or {}
+    same = (car.get("source") or {}).get("kind") == kind
+    unit = payload.get("unit", "auto")
+    if unit not in sources.UNITS:
+        raise ApiError(400, "bad_field", "unit")
+    url = text(payload, "url", 300, required=True).rstrip("/")
+    try:
+        sources.check_url(url, ("https", "http") if kind == "ha" else ("mqtt", "mqtts"))
+    except sources.SourceError:
+        raise ApiError(400, "bad_field", "url") from None
+    if kind == "ha":
+        entity = text(payload, "entity", 200, required=True)
+        if not ENTITY_RE.match(entity):
+            raise ApiError(400, "bad_field", "entity")
+        token = text(payload, "token", 1000) or (stored.get("token", "") if same else "")
+        if not token:
+            raise ApiError(400, "bad_field", "token")
+        return set_source(owner, car, {"kind": "ha", "url": url, "entity": entity, "unit": unit}, {"token": token})
+    topic = text(payload, "topic", 300, required=True)
+    if "+" in topic or "#" in topic:
+        raise ApiError(400, "bad_field", "topic")
+    username = text(payload, "username", 200)
+    password = text(payload, "password", 500) or (stored.get("password", "") if same and username == (car.get("source") or {}).get("username") else "")
+    return set_source(owner, car, {"kind": "mqtt", "url": url, "topic": topic, "username": username, "json_key": text(payload, "json_key", 200),
+                                   "unit": unit}, {"password": password} if password else {})
+
+
+def set_source(owner, car, source, secret):
+    """The car's source, and its secret: a new one is kept, an empty one or
+    no source drops the stored."""
+    item = {key: value for key, value in common.get(pk(owner), "CAR#" + car["id"]).items() if key != "source"}
+    if source:
+        item["source"] = {**source, "secret_set": bool(secret)}
+    item["modified"] = common.now_iso()
+    common.put(item)
+    if secret:
+        common.put({"pk": pk(owner), "sk": "SOURCE#" + car["id"], **secret})
+    else:
+        common.table().delete_item(Key={"pk": pk(owner), "sk": "SOURCE#" + car["id"]})
+    return public(item)
 
 
 def public(item):
@@ -557,6 +670,8 @@ def car_photo(owner, value):
 
 
 def create_car(owner, payload):
+    if not may_own_cars(owner):
+        raise ApiError(403, "no_own_cars")
     if len(cars(owner)) >= CARS_MAX:
         raise ApiError(400, "too_many_cars")
     fields = car_fields(owner, payload)
@@ -572,7 +687,7 @@ def create_car(owner, payload):
 
 def save_car(owner, car, payload):
     item = compact({**{key: car[key] for key in ("pk", "sk", "id", "created")}, **car_fields(owner, payload),
-                    "modified": common.now_iso(), **{key: car.get(key) for key in ("imported", "last_event", "event_count")}})
+                    "modified": common.now_iso(), **{key: car.get(key) for key in ("imported", "last_event", "event_count", "source")}})
     common.put(item)
     old = (car.get("photo") or {}).get("path")
     if old and old != (item.get("photo") or {}).get("path"):
@@ -599,7 +714,7 @@ def delete_car(owner, car):
     files.delete([entry["path"] for item in items for entry in item.get("files") or []]
                  + ([car["photo"]["path"]] if car.get("photo") else []))
     grants.drop_car(owner, car["id"])
-    common.delete_all(items + common.query_all(pk(owner), f"DRAFT#{car['id']}#") + [car])
+    common.delete_all(items + common.query_all(pk(owner), f"DRAFT#{car['id']}#") + common.query_all(pk(owner), f"SOURCE#{car['id']}") + [car])
     return {"deleted": car["id"], "items": len(items)}
 
 
@@ -1017,7 +1132,13 @@ def admin_route(method, parts, event, me):
         return response(200, {"items": owners()})
     if parts == ["users"] and method == "POST":
         payload = body_json(event)
-        return response(201, create_user(clean_email(payload.get("email")), payload.get("admin") is True))
+        own_cars = flag(payload, "own_cars", True)
+        given = access_of(me, payload.get("cars", []))
+        created = create_user(clean_email(payload.get("email")), payload.get("admin") is True, own_cars)
+        for car, role in given:
+            if not grants.give(me, car, created["email"], role):
+                raise ApiError(400, "too_many_grants")
+        return response(201, {**created, "cars": [{"car": car, "role": role} for car, role in given]})
     if parts == ["users"] and method == "PUT":
         return response(200, update_user(body_json(event), me))
     if parts == ["users"] and method == "DELETE":
@@ -1086,6 +1207,7 @@ def list_users(me):
                 "enabled": bool(user.get("Enabled", True)),
                 "created": common.iso(user["UserCreateDate"]) if user.get("UserCreateDate") else "",
                 "admin": email in admins,
+                "own_cars": may_own_cars(email),
                 "mfa": has_mfa(pool, user.get("Username")),
                 "self": email == me,
             })
@@ -1100,7 +1222,30 @@ def has_mfa(pool, username):
     return "SOFTWARE_TOKEN_MFA" in (user.get("UserMFASettingList") or [])
 
 
-def create_user(email, admin):
+def access_of(owner, value):
+    """[(car, role)] of an invitation: cars of the administrator, checked
+    before the account is made."""
+    if not isinstance(value, list) or len(value) > CARS_MAX:
+        raise ApiError(400, "bad_field", "cars")
+    found = {}
+    for entry in value:
+        if not isinstance(entry, dict) or entry.get("role") not in grants.ROLES:
+            raise ApiError(400, "bad_field", "cars")
+        found[get_car(owner, str(entry.get("car") or ""))["id"]] = entry["role"]
+    return list(found.items())
+
+
+# What an administrator allows a user. Without the item a user may add cars:
+# those of before the setting keep what they had.
+def may_own_cars(email):
+    return (common.get(pk(email), "ACCOUNT") or {}).get("own_cars", True) is not False
+
+
+def set_own_cars(email, value):
+    common.put({"pk": pk(email), "sk": "ACCOUNT", "own_cars": value, "modified": common.now_iso()})
+
+
+def create_user(email, admin, own_cars=True):
     pool = os.environ["USER_POOL_ID"]
     password = temporary_password()
     try:
@@ -1117,6 +1262,8 @@ def create_user(email, admin):
         raise
     if admin:
         cognito().admin_add_user_to_group(UserPoolId=pool, Username=email, GroupName=admin_group())
+    if not own_cars:
+        set_own_cars(email, False)
     return {"email": email, "temporary_password": password}
 
 
@@ -1125,7 +1272,7 @@ def update_user(payload, me):
     pool = os.environ["USER_POOL_ID"]
     own = email == me
     result = {"email": email}
-    for name in ("enabled", "admin", "reset_mfa", "reset_password"):
+    for name in ("enabled", "admin", "own_cars", "reset_mfa", "reset_password"):
         if name in payload and not isinstance(payload[name], bool):
             raise ApiError(400, "bad_flag")
     try:
@@ -1143,6 +1290,11 @@ def update_user(payload, me):
                 cognito().admin_add_user_to_group(UserPoolId=pool, Username=email, GroupName=admin_group())
             else:
                 cognito().admin_remove_user_from_group(UserPoolId=pool, Username=email, GroupName=admin_group())
+        if "own_cars" in payload:
+            if own and not payload["own_cars"]:
+                raise ApiError(400, "not_yourself")
+            cognito().admin_get_user(UserPoolId=pool, Username=email)
+            set_own_cars(email, payload["own_cars"])
         # A user who lost their phone signs in with the password alone and can
         # set up the app again in the settings.
         if payload.get("reset_mfa"):

@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.6.0
+
+### Added
+
+- The odometer of a new event from the car: a car's settings name its source — an entity of Home Assistant (a long-lived access token, the unit of the entity or one chosen) or a topic of an MQTT broker with a retained message (a number, or JSON with the number under a key) — and "From the car" beside the odometer fills it in. One press is one reading, nothing is polled. The token or password stays in the table and never goes back to the page; an API key, a share link and a user with read access reach neither the odometer nor the source, and a source has to be at a public address.
+
+### Changed
+
+- Settings: the password and two-factor authentication share one tab, "Password and 2FA".
+- Settings: an administrator finds the users under the access given to their cars, on one tab, "Access and users".
+
 ## v0.5.0
 
 ### Changed

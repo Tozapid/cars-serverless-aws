@@ -1221,6 +1221,7 @@
 
   function welcomeView() {
     if (foreign()) return section(t("owner.noCars"), el("p", { class: "muted" }, t("owner.noCarsText", { email: state.owner })));
+    if (state.me.own_cars === false) return section(t("welcome.title"), el("p", {}, t("welcome.noOwnCars")));
     return section(t("welcome.title"), [
       el("p", {}, t("welcome.text")),
       el("div", { class: "actions" }, [
@@ -1823,6 +1824,34 @@
     });
     const round = (value, places) => Math.round(value * 10 ** places) / 10 ** places;
     const fields = {};
+    // The odometer from the car's source (Home Assistant, MQTT), on a press.
+    const odometer = input("odometer", {
+      type: "number", min: "0", step: "1", inputmode: "numeric",
+      placeholder: highest != null ? t("event.odometerLast", { value: number(highest) }) : "",
+    });
+    const odometerNote = el("span", { class: "muted small", role: "status" });
+    const fromCar = state.car.source && !readOnly() ? el("button", {
+      type: "button",
+      class: "ghost",
+      title: t("odometer.fromCarHint"),
+      onclick: () => readFromCar(),
+    }, t("odometer.fromCar")) : null;
+    async function readFromCar() {
+      fromCar.disabled = true;
+      odometerNote.textContent = t("odometer.reading");
+      try {
+        const reading = await api(`/cars/${carId}/odometer`);
+        odometer.value = String(reading.km);
+        draft.odometer = String(reading.km);
+        changed();
+        odometerNote.textContent = reading.cached ? readingText(reading) : "";
+      } catch (failure) {
+        odometerNote.textContent = "";
+        toast(failure.message);
+      } finally {
+        fromCar.disabled = false;
+      }
+    }
     // Quantity, price and total: a change of one counts the field filled
     // earliest of the other two, an empty one first. A counted field goes to
     // the front again, so that the next change counts it too.
@@ -2090,10 +2119,7 @@
       ]) : null,
       el("div", { class: "form-grid" }, [
         el("label", {}, [t("event.date"), input("date", { type: "datetime-local", required: true })]),
-        el("label", {}, [t("event.odometer"), input("odometer", {
-          type: "number", min: "0", step: "1", inputmode: "numeric",
-          placeholder: highest != null ? t("event.odometerLast", { value: number(highest) }) : "",
-        })]),
+        el("label", {}, [t("event.odometer"), fromCar ? el("div", { class: "odometer-row" }, [odometer, fromCar]) : odometer, odometerNote]),
       ]),
       el("div", { class: "files-field" }, [el("span", { class: "label" }, t("location.title")), place]),
       refuel && unit() === "L" ? el("div", { class: "form-grid" }, [
@@ -2826,7 +2852,7 @@
     const others = foreign() ? [] : state.shared;
     return [
       foreign() ? null : el("div", { class: "toolbar" }, [
-        el("button", { type: "button", class: "primary", onclick: () => editCar(null) }, t("cars.add")),
+        state.me.own_cars === false ? null : el("button", { type: "button", class: "primary", onclick: () => editCar(null) }, t("cars.add")),
         menuButton(t("io.import"), [[t("io.carExpenses"), () => importCarExpenses(null)], [t("io.json"), () => importJson(null)]]),
         state.cars.length ? menuButton(t("io.export"), [[t("io.json"), () => showExport(defaultCar())], [t("io.csv"), () => showCsv(defaultCar())]]) : null,
       ]),
@@ -2906,7 +2932,7 @@
     const error = el("p", { class: "error", role: "alert" });
     const save = el("button", { type: "submit", class: "primary" }, t("save"));
     const input = (key, attrs) => el("input", { ...attrs, value: String(draft[key] ?? ""), oninput: (event) => { draft[key] = event.target.value; } });
-    box.fill(el("form", {
+    box.fill([el("form", {
       class: "fields",
       onsubmit: async (event) => {
         event.preventDefault();
@@ -2971,7 +2997,110 @@
         el("button", { type: "button", class: "ghost", onclick: () => box.close() }, t("cancel")),
         save,
       ]),
-    ]));
+    ]), isNew || foreign() ? null : sourceSection(car)]);
+  }
+
+  // Where the odometer of a car comes from, under its settings: an entity of
+  // Home Assistant or a topic of an MQTT broker. Saved at once, apart from the car's own fields; a token or
+  // password goes to the API and never comes back.
+  function sourceSection(car) {
+    const part = el("section", { class: "source-field" });
+    const body = el("div", { class: "fields" });
+    const status = el("p", { class: "muted small", role: "status" });
+    let source = car.source || null;
+    let kind = source ? source.kind : "";
+    const kinds = [["", t("source.none")], ["ha", "Home Assistant"], ["mqtt", "MQTT"]];
+    const select = el("select", { onchange: (event) => { kind = event.target.value; status.textContent = ""; draw(); } },
+      kinds.map(([value, label]) => el("option", { value, selected: kind === value }, label)));
+    const refresh = async () => {
+      await loadCars();
+      const fresh = state.cars.find((item) => item.id === car.id);
+      source = fresh ? fresh.source || null : null;
+      car.source = source;
+      if (state.car && state.car.id === car.id && fresh) state.car = fresh;
+    };
+    const run = async (button, work) => {
+      status.textContent = "";
+      if (button) button.disabled = true;
+      try {
+        await work();
+      } catch (failure) {
+        status.textContent = failure.message;
+      } finally {
+        if (button) button.disabled = false;
+      }
+    };
+    const button = (label, work, primary) => {
+      const node = el("button", { type: "button", class: primary ? "primary" : "ghost", onclick: () => run(node, work) }, label);
+      return node;
+    };
+    const save = (payload) => button(t("source.save"), async () => {
+      await api(`/cars/${car.id}/source`, { method: "PUT", body: payload() });
+      await refresh();
+      status.textContent = t("source.saved");
+      draw();
+    }, true);
+    const check = () => button(t("source.check"), async () => {
+      status.textContent = readingText(await api(`/cars/${car.id}/odometer`));
+    });
+    const remove = () => button(t("source.remove"), async () => {
+      await api(`/cars/${car.id}/source`, { method: "DELETE" });
+      await refresh();
+      kind = "";
+      select.value = "";
+      draw();
+    });
+    const units = (value) => el("select", {}, ["auto", "km", "mi"].map((unit) => el("option", { value: unit, selected: (value || "auto") === unit }, t("source.unit." + unit))));
+    function draw() {
+      const same = Boolean(source && source.kind === kind);
+      if (!kind) {
+        fill(body, source ? el("div", { class: "paste-row" }, [remove()]) : null);
+        return;
+      }
+      const values = same ? source : {};
+      const inputs = {};
+      const kept = same && source.secret_set ? t("secret.kept") : "";
+      const field = (name, label, attrs) => {
+        inputs[name] = el("input", { ...attrs, value: values[name] || "", onkeydown: (event) => { if (event.key === "Enter") event.preventDefault(); } });
+        return el("label", {}, [label, inputs[name]]);
+      };
+      const unit = units(values.unit);
+      fill(body, [
+        el("p", { class: "muted small" }, t(kind === "ha" ? "source.haHint" : "source.mqttHint")),
+        ...(kind === "ha" ? [
+          field("url", t("source.haUrl"), { type: "url", placeholder: "https://ha.example.com", autocomplete: "off" }),
+          field("entity", t("source.entity"), { type: "text", placeholder: "sensor.model_y_odometer", class: "mono", autocomplete: "off" }),
+          field("token", t("source.token"), { type: "password", autocomplete: "new-password", placeholder: kept }),
+        ] : [
+          field("url", t("source.broker"), { type: "text", placeholder: "mqtts://broker.example.com:8883", class: "mono", autocomplete: "off" }),
+          field("topic", t("source.topic"), { type: "text", placeholder: "teslamate/cars/1/odometer", class: "mono", autocomplete: "off" }),
+          el("div", { class: "form-grid" }, [
+            field("username", t("source.username"), { type: "text", autocomplete: "off" }),
+            field("password", t("source.password"), { type: "password", autocomplete: "new-password", placeholder: kept }),
+          ]),
+          field("json_key", t("source.jsonKey"), { type: "text", placeholder: "odometer", class: "mono", autocomplete: "off" }),
+        ]),
+        el("label", {}, [t("source.unit"), unit]),
+        el("div", { class: "paste-row" }, [
+          save(() => ({ kind, unit: unit.value, ...Object.fromEntries(Object.entries(inputs).map(([name, node]) => [name, node.value.trim()])) })),
+          same ? check() : null,
+          same ? remove() : null,
+        ]),
+      ]);
+    }
+    fill(part, [
+      el("h3", {}, t("source.title")),
+      el("p", { class: "muted small" }, t("source.hint")),
+      el("label", {}, [t("source.kind"), select]),
+      body,
+      status,
+    ]);
+    draw();
+    return part;
+  }
+
+  function readingText(reading) {
+    return t(reading.cached ? "odometer.readCached" : "odometer.read", { km: number(reading.km), date: reading.at ? when(reading.at) : "—" });
   }
 
   // A backup of the Android app Car Expenses: its pictures (PNG in base64,
@@ -3302,9 +3431,9 @@
   function showAccount(section) {
     // Visitors of the demo share one account: none may change its password or
     // turn on two-factor authentication for the others.
-    const sections = [...(config.demo ? [] : [["password", t("password.title")], ["mfa", t("mfa.title")]]),
-      ["language", t("language.title")], ["mail", t("mail.title")], ["api", t("keys.title")], ["share", t("shares.title")], ["access", t("grants.title")]];
-    if (state.me.admin) sections.push(["users", t("users.title")]);
+    // The password and two-factor authentication share one tab.
+    const sections = [...(config.demo ? [] : [["security", t("security.title")]]),
+      ["language", t("language.title")], ["mail", t("mail.title")], ["api", t("keys.title")], ["share", t("shares.title")], ["access", t(state.me.admin ? "access.titleAdmin" : "grants.title")]];
     sections.push(["version", t("version.title")]);
     let current = sections.some(([key]) => key === section) ? section : sections[0][0];
     const body = el("div", { class: "settings-body" });
@@ -3338,13 +3467,11 @@
         },
       }, label)));
       body.replaceChildren();
-      if (current === "password") body.append(passwordForm());
-      else if (current === "mfa") showMfa(body);
+      if (current === "security") showSecurity(body);
       else if (current === "mail") showMail(body);
       else if (current === "api") showKeys(body);
       else if (current === "share") showShares(body);
-      else if (current === "access") showGrants(body);
-      else if (current === "users") showUsers(body);
+      else if (current === "access") showPeople(body);
       else if (current === "version") showVersion(body);
       else {
         body.append(languagePicker(async (code) => {
@@ -3529,65 +3656,6 @@
 
   // The users who may open a car of this user, each with what they may do
   // (grants.py): view it, or also add and change its events and reminders.
-  async function showGrants(part) {
-    part.replaceChildren(loading());
-    let items;
-    let cars;
-    try {
-      [items, cars] = await Promise.all([api("/grants").then((data) => data.items || []), api("/cars", { own: true }).then((data) => data.items || [])]);
-    } catch (error) {
-      part.replaceChildren(el("p", { class: "error" }, error.message));
-      return;
-    }
-    const carName = (id) => (cars.find((car) => car.id === id) || {}).name || id;
-    const roleSelect = (selected, onchange) => el("select", { onchange }, ["read", "write"].map((role) => el("option", { value: role, selected: role === selected }, t("grants.role." + role))));
-    const give = async (body) => {
-      try {
-        await api("/grants", { method: "POST", body });
-        toast(t("grants.saved"));
-        showGrants(part);
-      } catch (error) {
-        toast(error.message);
-      }
-    };
-    const email = el("input", { type: "email", required: true, maxlength: "254", autocomplete: "off", placeholder: "name@example.com" });
-    const car = el("select", { required: true }, cars.map((item) => el("option", { value: item.id }, item.name)));
-    const role = roleSelect("read");
-    const byCar = cars.map((item) => [item, items.filter((grant) => grant.car === item.id)]).filter(([, list]) => list.length);
-    fill(part, [
-      el("p", { class: "muted small" }, t("grants.hint")),
-      cars.length ? el("form", {
-        class: "inline-form",
-        onsubmit: (event) => {
-          event.preventDefault();
-          give({ car: car.value, email: email.value.trim(), role: role.value });
-        },
-      }, [el("label", {}, [t("grants.email"), email]), el("label", {}, [t("grants.car"), car]), el("label", {}, [t("grants.access"), role]),
-        el("button", { type: "submit", class: "primary" }, t("grants.give"))]) : el("p", { class: "muted" }, t("grants.noCars")),
-      byCar.length ? el("ul", { class: "access-list" }, byCar.map(([item, list]) => el("li", {}, [
-        el("div", { class: "access-head" }, [el("strong", {}, item.name)]),
-        el("ul", { class: "plain grant-list" }, list.map((grant) => el("li", { class: "grant-row" }, [
-          el("span", { class: "grant-email" }, grant.email),
-          roleSelect(grant.role, (event) => give({ car: grant.car, email: grant.email, role: event.target.value })),
-          el("button", {
-            type: "button",
-            class: "danger",
-            onclick: async () => {
-              if (!window.confirm(t("grants.deleteConfirm", { email: grant.email, car: carName(grant.car) }))) return;
-              try {
-                await api("/grants?car=" + encodeURIComponent(grant.car) + "&email=" + encodeURIComponent(grant.email), { method: "DELETE" });
-                showGrants(part);
-              } catch (error) {
-                toast(error.message);
-              }
-            },
-          }, t("grants.remove")),
-        ]))),
-      ]))) : el("p", { class: "muted" }, t("grants.none")),
-    ]);
-  }
-
-  // Whether the user gets the reminders that are due by mail.
   function showMail(part) {
     fill(part, [
       state.me.mail ? null : el("p", { class: "demo-note" }, t("mail.off")),
@@ -3608,33 +3676,88 @@
     ]);
   }
 
-  // Administrators: the accounts. A new user gets an invitation from Cognito;
-  // the temporary password is also shown here once.
-  function showUsers(part) {
+  // The people of the site on one list (Settings → Access): what each may do
+  // with the user's own cars, changed in place, and for an administrator
+  // their account. A new person gets their access at once; an administrator
+  // invites someone not registered yet, with the access, and says whether
+  // they may add cars of their own. Without administration the list holds
+  // the people given access, and only registered users can be given it.
+  function showPeople(part) {
+    const admin = Boolean(state.me.admin);
     const note = el("div");
-    const list = el("div", { class: "table-wrap" }, loading());
-    const email = el("input", { type: "email", required: true, placeholder: "name@example.com", "aria-label": t("users.newEmail") });
-    const admin = el("input", { type: "checkbox" });
-    const invite = el("form", {
-      class: "invite",
+    const list = el("div", { class: "people" }, loading());
+    let cars = [];
+    let users = [];
+    let given = [];
+    const roleSelect = (selected, attrs) => el("select", attrs, ["", "read", "write"].map((role) => el("option", { value: role, selected: role === (selected || "") }, role ? t("grants.role." + role) : t("people.none"))));
+    const email = el("input", { type: "email", required: true, maxlength: "254", autocomplete: "off", placeholder: "name@example.com" });
+    const carRoles = el("div", { class: "people-cars" });
+    const adminBox = el("input", { type: "checkbox" });
+    const ownBox = el("input", { type: "checkbox", checked: true });
+    const add = el("button", { type: "submit", class: "primary" }, t(admin ? "people.invite" : "people.add"));
+    const drawCars = () => fill(carRoles, cars.map((car) => el("label", {}, [car.name, roleSelect("", { "data-car": car.id })])));
+    const form = el("form", {
+      class: "people-form",
       onsubmit: async (event) => {
         event.preventDefault();
+        const address = email.value.trim().toLowerCase();
+        const chosen = [...carRoles.querySelectorAll("select")].map((node) => ({ car: node.dataset.car, role: node.value })).filter((item) => item.role);
+        // A registered user gets the access; an administrator invites a new one.
+        const known = !admin || users.some((user) => user.email === address);
+        if (known && !chosen.length) {
+          toast(t("people.chooseCar"));
+          return;
+        }
+        add.disabled = true;
         try {
-          const created = await api("/admin/users", { method: "POST", body: { email: email.value.trim(), admin: admin.checked } });
-          note.replaceChildren(secretNote(created.email, created.temporary_password, true));
-          email.value = "";
-          admin.checked = false;
+          if (known) {
+            for (const item of chosen) await api("/grants", { method: "POST", body: { ...item, email: address } });
+            toast(t("grants.saved"));
+          } else {
+            const created = await api("/admin/users", { method: "POST", body: { email: address, admin: adminBox.checked, own_cars: ownBox.checked, cars: chosen } });
+            note.replaceChildren(secretNote(created.email, created.temporary_password, true));
+          }
+          form.reset();
+          ownBox.checked = true;
+          drawCars();
           await draw();
         } catch (error) {
           toast(error.message);
         }
+        add.disabled = false;
       },
     }, [
-      email,
-      el("label", { class: "check" }, [admin, t("users.admin")]),
-      el("button", { type: "submit", class: "primary" }, t("users.invite")),
+      el("label", {}, [t("grants.email"), email]),
+      carRoles,
+      admin ? el("div", { class: "paste-row" }, [
+        el("label", { class: "check" }, [adminBox, t("users.admin")]),
+        el("label", { class: "check" }, [ownBox, t("people.ownCars")]),
+      ]) : null,
+      el("div", { class: "actions" }, [add]),
     ]);
-    part.replaceChildren(el("p", { class: "muted small" }, t("users.hint")), invite, note, list);
+
+    async function setRole(address, car, role) {
+      try {
+        if (role) await api("/grants", { method: "POST", body: { car: car.id, email: address, role } });
+        else await api("/grants?car=" + encodeURIComponent(car.id) + "&email=" + encodeURIComponent(address), { method: "DELETE" });
+        toast(t("grants.saved"));
+      } catch (error) {
+        toast(error.message);
+      }
+      await draw();
+    }
+
+    async function removeAccess(address) {
+      if (!window.confirm(t("people.removeConfirm", { email: address }))) return;
+      try {
+        for (const grant of given.filter((item) => item.email === address)) {
+          await api("/grants?car=" + encodeURIComponent(grant.car) + "&email=" + encodeURIComponent(address), { method: "DELETE" });
+        }
+      } catch (error) {
+        toast(error.message);
+      }
+      await draw();
+    }
 
     async function update(user, changes, question) {
       if (question && !window.confirm(question)) return;
@@ -3659,41 +3782,49 @@
       await draw();
     }
 
+    const roleOf = (address, car) => (given.find((grant) => grant.email === address && grant.car === car) || {}).role || "";
+    const person = (user) => el("li", { class: "person" + (user.enabled === false ? " disabled" : "") }, [
+      el("div", { class: "person-head" }, [
+        el("strong", {}, user.email),
+        user.self ? el("span", { class: "muted" }, " " + t("users.you")) : null,
+        admin ? el("span", { class: "muted small" }, (user.enabled ? t("users.state." + user.status) : t("users.disabled")) + " · 2FA: " + t(user.mfa ? "users.mfaOn" : "users.mfaOff")) : null,
+      ]),
+      user.self || !cars.length ? null : el("div", { class: "people-cars" }, cars.map((car) => el("label", {}, [car.name,
+        roleSelect(roleOf(user.email, car.id), { "aria-label": car.name + " · " + user.email, onchange: (event) => setRole(user.email, car, event.target.value) })]))),
+      admin ? el("div", { class: "paste-row" }, [
+        el("label", { class: "check" }, [el("input", { type: "checkbox", checked: user.admin, disabled: user.self, onchange: (event) => update(user, { admin: event.target.checked }) }), t("users.admin")]),
+        el("label", { class: "check" }, [el("input", { type: "checkbox", checked: user.own_cars, disabled: user.self, onchange: (event) => update(user, { own_cars: event.target.checked }) }), t("people.ownCars")]),
+      ]) : null,
+      user.self ? null : el("div", { class: "row-actions" }, admin ? [
+        el("button", { type: "button", onclick: () => update(user, { reset_password: true }, t("users.resetPasswordConfirm", { email: user.email })) }, t("users.resetPassword")),
+        user.mfa ? el("button", { type: "button", onclick: () => update(user, { reset_mfa: true }, t("users.resetMfaConfirm", { email: user.email })) }, t("users.resetMfa")) : null,
+        el("button", { type: "button", onclick: () => update(user, { enabled: !user.enabled }) }, t(user.enabled ? "users.disable" : "users.enable")),
+        el("button", { type: "button", class: "danger", onclick: () => remove(user) }, t("users.delete")),
+      ] : [el("button", { type: "button", class: "danger", onclick: () => removeAccess(user.email) }, t("people.remove"))]),
+    ]);
+
     async function draw() {
-      let users;
       try {
-        users = (await api("/admin/users")).items || [];
+        [cars, given, users] = await Promise.all([
+          api("/cars", { own: true }).then((data) => data.items || []),
+          api("/grants").then((data) => data.items || []),
+          admin ? api("/admin/users").then((data) => data.items || []) : Promise.resolve([]),
+        ]);
       } catch (error) {
         list.replaceChildren(el("p", { class: "error" }, error.message));
         return;
       }
-      list.replaceChildren(el("table", { class: "users" }, [
-        el("thead", {}, el("tr", {}, [t("users.email"), t("users.status"), "2FA", t("users.admin"), ""].map((text) => el("th", {}, text)))),
-        el("tbody", {}, users.map((user) => el("tr", { class: user.enabled ? "" : "disabled" }, [
-          el("td", {}, [user.email, user.self ? el("span", { class: "muted" }, " " + t("users.you")) : null]),
-          el("td", {}, user.enabled ? t("users.state." + user.status) : t("users.disabled")),
-          el("td", { class: user.mfa ? "" : "muted" }, [el("span", { class: "narrow-only" }, "2FA: "), t(user.mfa ? "users.mfaOn" : "users.mfaOff")]),
-          el("td", {}, el("label", { class: "admin-toggle" }, [
-            el("input", {
-              type: "checkbox",
-              checked: user.admin,
-              disabled: user.self,
-              "aria-label": t("users.adminOf", { email: user.email }),
-              onchange: (event) => update(user, { admin: event.target.checked }),
-            }),
-            el("span", { class: "narrow-only" }, t("users.admin")),
-          ])),
-          el("td", { class: "row-actions" }, user.self ? null : [
-            el("button", { type: "button", onclick: () => update(user, { reset_password: true }, t("users.resetPasswordConfirm", { email: user.email })) }, t("users.resetPassword")),
-            user.mfa ? el("button", { type: "button", onclick: () => update(user, { reset_mfa: true }, t("users.resetMfaConfirm", { email: user.email })) }, t("users.resetMfa")) : null,
-            el("button", { type: "button", onclick: () => update(user, { enabled: !user.enabled }) }, t(user.enabled ? "users.disable" : "users.enable")),
-            el("button", { type: "button", class: "danger", onclick: () => remove(user) }, t("users.delete")),
-          ]),
-        ]))),
-      ]));
+      if (carRoles.childElementCount !== cars.length) drawCars();
+      form.hidden = !admin && !cars.length;
+      const people = admin ? users : [...new Set(given.map((grant) => grant.email))].sort().map((address) => ({ email: address }));
+      fill(list, [
+        !admin && !cars.length ? el("p", { class: "muted" }, t("grants.noCars")) : null,
+        people.length ? el("ul", { class: "people-list" }, people.map(person)) : el("p", { class: "muted" }, t("grants.none")),
+      ]);
     }
+
+    part.replaceChildren(el("p", { class: "muted small" }, t(admin ? "people.hintAdmin" : "grants.hint")), form, note, list);
     draw();
-    email.focus();
   }
 
   function secretNote(email, password, invited) {
@@ -3772,6 +3903,15 @@
       error,
     ]);
     return form;
+  }
+
+  function showSecurity(part) {
+    const mfa = el("div");
+    part.replaceChildren(
+      el("section", { class: "settings-group" }, [el("h3", {}, t("password.title")), passwordForm()]),
+      el("section", { class: "settings-group" }, [el("h3", {}, t("mfa.title")), mfa]),
+    );
+    showMfa(mfa);
   }
 
   // Two-factor sign-in with an authenticator app (TOTP): Cognito gives a
