@@ -35,15 +35,6 @@ class SourceError(Exception):
     """The source answered nothing usable: detail says what, in English."""
 
 
-# The reasons a reading fails, for the log: it takes one of these words, never
-# a text that went near the token or the password.
-REASONS = {reason: reason for reason in (
-    "host not found", "address not public", "bad address", "not a number", "token refused", "address banned",
-    "blocked by Cloudflare", "no such entity", "not reachable", "not JSON", "no value", "no such key", "bad answer",
-    "connection closed", "login refused", "no retained message", "certificate not trusted", "TLS failed",
-)}
-
-
 # Addresses ---------------------------------------------------------------------------
 
 def public_addresses(host, port):

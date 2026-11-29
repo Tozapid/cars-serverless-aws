@@ -437,8 +437,6 @@ def read_odometer(owner, car):
     try:
         reading = (sources.home_assistant if kind == "ha" else sources.mqtt)(source, secret)
     except sources.SourceError as exc:
-        # A known reason only, never the token or the password.
-        common.logger.warning("odometer of %s from %s: %s", car["id"], kind, sources.REASONS.get(str(exc), "other"))
         raise ApiError(502, "source_failed", str(exc)) from None
     return {**reading, "source": kind}
 

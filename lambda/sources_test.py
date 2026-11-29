@@ -133,15 +133,6 @@ class SourcesTest(Base):
             status, error = self.call("GET", f"/api/cars/{car['id']}/odometer")
             self.assertEqual((status, error["detail"]), (502, detail))
 
-    def test_log_names_a_known_reason_only(self):
-        car = self.car()
-        self.call("PUT", f"/api/cars/{car['id']}/source", {"kind": "ha", "url": "https://ha.example.com", "entity": "sensor.model_y_odometer", "token": "wrong"})
-        with self.assertLogs(level="WARNING") as logged:
-            self.call("GET", f"/api/cars/{car['id']}/odometer")
-        self.assertTrue(logged.output[0].endswith(f"odometer of {car['id']} from ha: token refused"), logged.output)
-        self.assertNotIn("wrong", "".join(logged.output))
-        self.assertEqual(sources.REASONS.get("answered 500", "other"), "other")
-
     def test_home_assistant_fields(self):
         car = self.car()
         body = {"kind": "ha", "url": "https://ha.example.com", "entity": "sensor.odometer", "token": "t"}
