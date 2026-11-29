@@ -42,7 +42,7 @@ class PeopleTest(Base):
 
     def test_invite_checks_the_cars_first(self):
         car = self.car()
-        for cars, code in (([{"car": "zzzzzz", "role": "read"}], "car_not_found"), ([{"car": car["id"], "role": "owner"}], "bad_field"),
+        for cars, code in (([{"car": "zzzzzz", "role": "read"}], "car_not_found"), ([{"car": car["id"], "role": "admin"}], "bad_field"),
                            ("all", "bad_field")):
             status, error = self.invite(cars=cars)
             self.assertEqual(error["code"], code, cars)
@@ -57,6 +57,37 @@ class PeopleTest(Base):
         # Only administrators set it.
         self.invite()
         self.assertEqual(self.call("PUT", "/api/admin/users", {"email": FRIEND, "own_cars": False})[0], 403)
+
+    def test_roles(self):
+        self.fakes["cognito-idp"].add(FRIEND)
+        car = self.car()
+        as_friend = lambda method, path, body=None: self.call(method, path, body, {"owner": OWNER}, email=FRIEND)  # noqa: E731
+        source = {"kind": "mqtt", "url": "mqtt://broker.example.com", "topic": "car/odometer"}
+        event = {"kind": "expense", "date": "2026-10-01T10:00"}
+        cases = {
+            # role: (add an event, change the car, set its source, read the source)
+            "read": (403, 403, 403, 403),
+            "write": (201, 403, 403, 403),
+            "owner": (201, 200, 200, 200),
+        }
+        for role, expected in cases.items():
+            self.assertEqual(self.call("POST", "/api/grants", {"car": car["id"], "email": FRIEND, "role": role})[0], 201)
+            got = (as_friend("POST", f"/api/cars/{car['id']}/events", event)[0],
+                   as_friend("PUT", f"/api/cars/{car['id']}", {"name": "Model X", "unit": "kWh"})[0],
+                   as_friend("PUT", f"/api/cars/{car['id']}/source", source)[0],
+                   as_friend("GET", f"/api/cars/{car['id']}/source")[0])
+            self.assertEqual(got, expected, role)
+        # Even an owner by grant neither deletes the car, nor imports into it.
+        self.assertEqual(as_friend("DELETE", f"/api/cars/{car['id']}")[0], 403)
+        self.assertEqual(as_friend("POST", f"/api/cars/{car['id']}/import/json", {"format": "cars-export-1", "events": []})[0], 403)
+        self.assertEqual(self.call("GET", f"/api/cars/{car['id']}")[1]["name"], "Model X")
+        # Nor changes its photo: it stays as it was.
+        photo = {"path": f"/files/{app.files.user_key(OWNER)}/{'ab' * 16}.jpg", "name": "x.jpg", "type": "image/jpeg", "size": 10}
+        self.assertEqual(as_friend("PUT", f"/api/cars/{car['id']}", {"name": "Model X", "unit": "kWh", "photo": photo})[0], 200)
+        self.assertNotIn("photo", self.call("GET", f"/api/cars/{car['id']}")[1])
+        # The same photo from the owner is taken.
+        self.assertEqual(self.call("PUT", f"/api/cars/{car['id']}", {"name": "Model X", "unit": "kWh", "photo": photo})[1]["photo"]["path"], photo["path"])
+        self.assertEqual(self.call("POST", "/api/grants", {"car": car["id"], "email": FRIEND, "role": "admin"})[0], 400)
 
 
 if __name__ == "__main__":

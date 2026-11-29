@@ -1,7 +1,8 @@
 """Access of other users to a car: its owner names a user by email and what
-they may do, "read" (view the car) or "write" (also add and change its
-events, reminders and drafts). The car itself, its settings, imports and
-deletion stay with the owner.
+they may do: "read" (view the car), "write" (also add and change its events,
+reminders and drafts) or "owner" (also change the car's settings and the
+source of its odometer). Its imports, its deletion and who may open it stay
+with the owner.
 
 Two items for each grant:
 
@@ -16,7 +17,7 @@ The user opens such a car as an administrator opens another user's, with
 
 import common
 
-ROLES = ("read", "write")
+ROLES = ("read", "write", "owner")
 GRANTS_MAX = 100
 
 

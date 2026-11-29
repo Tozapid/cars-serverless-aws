@@ -206,7 +206,7 @@ ROUTE_WORDS = {word: word for word in (
 
 def visit(method, parts, event, me, viewed):
     """What me may do with the cars of viewed: {"actor", "admin", "roles"},
-    roles = {car: "read" or "write"}. An error when the request goes past it."""
+    roles = {car: "read", "write" or "owner"}. An error when the request goes past it."""
     admin = is_admin(event)
     roles = grants.roles(viewed, me)
     guest = {"actor": me, "admin": admin, "roles": roles}
@@ -219,11 +219,18 @@ def visit(method, parts, event, me, viewed):
     role = role_of(guest, parts[1] if len(parts) > 1 else "")
     if not role:
         raise ApiError(404, "car_not_found")
-    # A user with "write" changes the events, reminders and drafts of the
-    # car; the car itself stays with its owner.
-    if method != "GET" and (role != "write" or parts[2:3] not in (["events"], ["reminders"], ["drafts"], ["files"])):
-        raise ApiError(403, "read_only")
+    # "write" changes the events, reminders, drafts and files of the car;
+    # "owner" also its settings and the source of its odometer. Imports, the
+    # deletion and who may open the car stay with its owner.
+    if method != "GET":
+        changes = GUEST_CHANGES.get(role, ())
+        if not (parts[2:3] in changes or (role == "owner" and parts[2:] == [] and method == "PUT")):
+            raise ApiError(403, "read_only")
     return guest
+
+
+WRITER_CHANGES = (["events"], ["reminders"], ["drafts"], ["files"])
+GUEST_CHANGES = {"write": WRITER_CHANGES, "owner": WRITER_CHANGES + (["source"],)}
 
 
 def role_of(guest, car_id):
@@ -328,7 +335,11 @@ def car_route(method, rest, event, owner, car, guest=None):
     if not rest and method == "GET":
         return response(200, {**public(car), **({"access": role_of(guest, car["id"])} if guest else {})})
     if not rest and method == "PUT":
-        return response(200, save_car(owner, car, body_json(event)))
+        payload = body_json(event)
+        # An owner by grant changes the settings; the photo stays as it is.
+        if guest:
+            payload["photo"] = car.get("photo")
+        return response(200, save_car(owner, car, payload))
     if not rest and method == "DELETE":
         return response(200, delete_car(owner, car))
     if rest == ["events"] and method == "GET":

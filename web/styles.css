@@ -751,15 +751,24 @@ ul.plain { list-style: none; margin: 0; padding: 0; overflow-wrap: anywhere; }
 .secret { word-break: break-all; }
 
 .paste-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-/* Settings → Access: one list of people, each with their access to the
-   user's cars and, for an administrator, their account. */
-.people-form, .person { display: grid; gap: 12px; }
+/* Settings → Access: one list of people, each an account and their access
+   to the user's cars as chips ("Model 3 · owner"), added from one field. */
+.people-form, .person { display: grid; gap: 10px; }
 .people-form { padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--line); }
-.people-cars { display: grid; gap: 8px 12px; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); }
-.people-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.people-add { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); }
+.people-add select, .person-access select { width: 100%; }
+.people-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .person { padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
 .person.disabled { opacity: 0.6; }
 .person-head { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.person-access { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) minmax(min(220px, 100%), 260px); align-items: start; }
+@media (max-width: 560px) { .person-access { grid-template-columns: 1fr; } }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips:empty { display: none; }
+.chip { display: inline-flex; align-items: center; gap: 2px; padding: 3px 4px 3px 10px; border-radius: 999px; background: var(--surface-2); color: var(--ink); font-size: 13px; }
+.chip.role-owner { background: var(--accent-soft); color: var(--accent-text); }
+.chip.role-write { background: var(--ok-soft); color: var(--ok); }
+.dialog .chip-remove, .chip-remove { border: 0; background: transparent; color: inherit; padding: 0 6px; margin: 0; font-size: 15px; line-height: 1; cursor: pointer; min-height: 0; }
 .person .row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .person .row-actions button { padding: 3px 10px; font-size: 13px; }
 /* Settings: a tab of several parts, each under its heading. */
