@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.6.0
+
+### Added
+
+- The odometer of a new event from an external service: a car's settings name the service — an entity of Home Assistant (a long-lived access token, the unit of the entity or one chosen) or a topic of an MQTT broker with a retained message (a number, or JSON with the number under a key) — and a small cloud inside the odometer field fills it in. One press is one reading, nothing is polled. The token or password stays in the table and never goes back to the page; an API key, a share link and a user with read access reach neither the odometer nor the source, and a source has to be at a public address.
+- Inviting a user gives them access to the administrator's cars at once (`POST /api/admin/users` with `cars: [{car, role}]`, checked before the account is made), and an administrator may keep a user from adding cars of their own (`own_cars`, on the invitation and on the list): such a user sees only the cars shared with them. Users of before keep adding cars.
+- A third level of access to a car, owner: a writer who also changes the car's settings and the source of its odometer, and finds "Edit" on the car. The photo, imports, deletion and who may open the car stay with its owner.
+
+### Changed
+
+- Settings: the password and two-factor authentication share one tab, "Password and 2FA".
+- Settings → Access is one list of people: an account, and its access to the user's cars as chips ("Model 3 · owner"), added from one field that offers every car with every level and taken away with ×; an administrator sees everyone there with their account (status, two-factor authentication, administrator, a new password, disable, delete), on the tab "Access and users". The levels are named reader and writer.
+
 ## v0.5.0
 
 ### Changed
