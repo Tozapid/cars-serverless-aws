@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.6.2
+
+### Fixed
+
+- The release of a version is the tag `v0.6.2`, as the entry of this changelog writes it; the latest releases before it went out as tags without the `v`, such as `0.6.1`, and stay so. Settings → Version lists the releases of both kinds.
+
 ## v0.6.1
 
 ### Fixed
