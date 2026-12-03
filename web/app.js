@@ -55,7 +55,7 @@
   // The name of the site in an authenticator app (totp_issuer).
   const ISSUER = config.issuer || "Cars";
   // The open source project of this page, linked from the sign-in page.
-  const REPOSITORY = "https://github.com/Tozapid/cars-serverless-aws";
+  const REPOSITORY = "https://github.com/Tozapid/terraform-aws-cars-serverless";
   // The language is the Cognito attribute "locale" of the user; the browser
   // keeps a copy so that the sign-in page speaks it too.
   const LANGUAGE_KEY = "cars-language";

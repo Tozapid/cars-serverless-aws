@@ -101,11 +101,12 @@ A new event saved without a network waits in IndexedDB (`cars-offline`, `outbox`
 
 ## Use the module
 
-The root of this repository is the module. It makes no providers: the caller passes `aws` (the region of everything but CloudFront) and `aws.global` (`us-east-1`, CloudFront and its certificate). Every release of [`CHANGELOG.md`](CHANGELOG.md) is a tag `vX.Y.Z`; a site takes a newer version by a newer `ref`, and Settings → Version shows the version of the module and the releases after it.
+The root of this repository is the module, published in the Terraform Registry as [`Tozapid/cars-serverless/aws`](https://registry.terraform.io/modules/Tozapid/cars-serverless/aws). It makes no providers: the caller passes `aws` (the region of everything but CloudFront) and `aws.global` (`us-east-1`, CloudFront and its certificate). Every release of [`CHANGELOG.md`](CHANGELOG.md) is a tag `vX.Y.Z` and that version (`X.Y.Z`) of the module in the Registry; a site takes a newer version by a newer `version`, and Settings → Version shows the version of the module and the releases after it.
 
 ```hcl
 module "cars" {
-  source = "git::https://github.com/Tozapid/cars-serverless-aws.git?ref=v0.6.2"
+  source  = "Tozapid/cars-serverless/aws"
+  version = "0.6.3"
 
   providers = {
     aws        = aws
@@ -175,7 +176,7 @@ Every entry of [`CHANGELOG.md`](CHANGELOG.md) starts with its version, optionall
 cd demo
 terraform init \
   -backend-config="bucket=<state bucket>" \
-  -backend-config="key=cars-serverless-aws/terraform.tfstate" \
+  -backend-config="key=terraform-aws-cars-serverless/terraform.tfstate" \
   -backend-config="region=eu-central-1"
 terraform apply
 ```
@@ -218,7 +219,7 @@ curl -X POST -H "Authorization: Bearer cars_…" -H "Content-Type: application/j
 
 Off by default. With `access_logs_bucket` set (the repository variable `ACCESS_LOGS_BUCKET` in CI), `access-logs.tf` turns on the standard logs (v2) of CloudFront: CloudWatch delivers a gzipped JSON line per request from `us-east-1` to `cloudfront/<name>/<yyyy>/<MM>/<dd>/` of that bucket, at no charge for the delivery to S3. A line holds the date and time, the address and country of the viewer, the method, path, status, bytes, time taken, referrer, user agent, cache result and host. The files bucket also writes S3 server access logs there, under `s3/` partitioned by the date of the request.
 
-The bucket is yours, in the same account: its policy has to let `delivery.logs.amazonaws.com` put objects under `cloudfront/` (and read the bucket ACL) and `logging.s3.amazonaws.com` under `s3/`, conditioned on the account. [account-serverless-aws](https://github.com/Tozapid/account-serverless-aws) reads such a bucket and shows the traffic of each site.
+The bucket is yours, in the same account: its policy has to let `delivery.logs.amazonaws.com` put objects under `cloudfront/` (and read the bucket ACL) and `logging.s3.amazonaws.com` under `s3/`, conditioned on the account. [terraform-aws-account-serverless](https://github.com/Tozapid/terraform-aws-account-serverless) reads such a bucket and shows the traffic of each site.
 
 ## Access and security
 

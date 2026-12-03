@@ -1,6 +1,6 @@
 # Production: the module on your own domain, mails of the reminders, no
-# public sign-in and no reset. Pin the module to a release tag; a newer
-# release is a change of ref.
+# public sign-in and no reset. Pin the module to a release; a newer
+# release is a change of version.
 terraform {
   required_version = ">= 1.10.0"
 
@@ -28,7 +28,8 @@ provider "aws" {
 }
 
 module "cars" {
-  source = "git::https://github.com/Tozapid/cars-serverless-aws.git?ref=v0.6.2"
+  source  = "Tozapid/cars-serverless/aws"
+  version = "0.6.3"
 
   providers = {
     aws        = aws
